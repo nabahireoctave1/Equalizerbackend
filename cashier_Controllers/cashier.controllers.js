@@ -1624,14 +1624,26 @@ const FetchBranchCashReceipt= async(req,res)=>{
 const FetchBranchNotification= async(io,socket)=>{
     try{
   const {branchId,compId}=socket.user;
-  socket.on('branch_notification',async()=>{
-    console.log(compId,branchId);
+
+  socket.on('branch-notification',async()=>{
+    const [notification]= await con.execute(`SELECT  status, created_at,message, Notification_type 
+      FROM  cashier_notification WHERE branch_id=?`,[branchId])
+
+      if(notification.length>1){
+       socket.emit('branch-notification-result',notification);
+       
+      }
+
+      socket.emit('notification-not-found',{size:0,messagekey:`error.notifictation-not-found`});
+
   })
 
   }
   catch(err){
     console.log(`Error in FetchBranchNotificationController ${err.message}`)
-    return res.status(500).json({size:1,messagekey:`error.servererror`})
+    socket.emit('fetch-notification-error',{size:1,
+      messagekey:`error.fetch_branch_notification`
+    })
   }
 }
 
