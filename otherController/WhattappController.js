@@ -60,10 +60,11 @@ async function StartWhattApp() {
             if (shouldReconnect) {
                 let maxretries= 5;
 
-                for(let i; i<maxretries; i++){
-                StartWhattApp();
+                // for(let i=0; i<=maxretries; i++){
+                // StartWhattApp(); 
+                // console.log('connectig ')
 
-                }
+                // }
                 
             } 
         }

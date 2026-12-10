@@ -1,4 +1,3 @@
-const { dir } = require('console');
 const con=require('../mysql_connection/conn');
 const crypto= require('crypto');
  require('dotenv').config();
@@ -476,23 +475,23 @@ const ReturnCurrentBranchLoans= async(req,res)=>{
 
   try{
 
-    let query=` SELECT loan_id, company_id, branch_id, client_id, client_name,
-       client_address, client_contact,guarantor_name, guarantor_address, guarantor_contacts, amount_given,
-        Balance, DailyInstallment,amountAfterOfficeCharge, chargeAmount, totalpay, status,loan_closingDate,pay_frequency,
-         security_name FROM loan WHERE company_id=? AND branch_id=?  `
+    let query=` SELECT ln.loan_id, ln.company_id, ln.branch_id, ln.client_id, ln.client_name,
+       ln.client_address, ln.client_contact,ln.guarantor_name, ln.guarantor_address,ln.guarantor_contacts,ln.amount_given,
+        ln.Balance, ln.DailyInstallment,ln.amountAfterOfficeCharge, ln.chargeAmount,
+         ln.totalpay, ln.status,ln.loan_closingDate,ln.pay_frequency,ln.security_name FROM loan ln WHERE ln.company_id=? AND ln.branch_id=?  `
       
           const params=[compId,branchId];
             const searchValue=`%${search}%`
           
             if(search){
-              query+=` AND (client_name LIKE ? OR loan_id= ?)`;
+              query+=` AND (ln.client_name LIKE ? OR ln.loan_id= ?)`;
               params.push(searchValue,searchValue);
 
             }
 
       
 
-          query +=` ORDER BY loan_id DESC LIMIT ? OFFSET ? `
+          query +=` ORDER BY ln.id DESC LIMIT ? OFFSET ? `
           params.push(Limitnum,offset);
 
      const [result] =await con.execute(query,params);
@@ -566,7 +565,7 @@ const HandleSaveBorrowerInfo= async(req,res)=>{
           
 
         if(Object.keys(error).length>0){
-
+            await conn.rollback();
           return res.status(400).json({
             error
           })
@@ -606,97 +605,169 @@ const HandleSaveBorrowerInfo= async(req,res)=>{
     const {compId,branchId,name}=req.user;
     const {paymentAmount,LoanId,client_name,clientId}=req.body;
     let conn;
-    let  Message=null;
     try{
     
       conn=await con.getConnection();
       await conn.beginTransaction();
       
-      const [row] =await conn.execute(`SELECT loan_id,expected_amount,due_date,paid_amount,status
-        FROM payment_schedule WHERE loan_id=? AND due_date<=CURRENT_DATE() AND
-         status IN('partial_paid','overdue')`,[LoanId])
-         if(row.length===0){
-           const [paymetDueToday]=await conn.execute(`SELECT expected_amount FROM 
-            payment_schedule WHERE loan_id=? AND due_date=CURRENT_DATE()+1`,[LoanId]);
-            if(paymetDueToday.length===0){
-              Message=`cashier ${name} no payment is on going to day please wait`
-            }
+      const paymentamountNum= Number(paymentAmount);
+       const [loaninfo]= await conn.execute(`SELECT loan_id,Balance FROM  loan WHERE loan_id=?
+         AND client_id=? AND branch_id=? AND company_id=? FOR UPDATE`,[LoanId,clientId,branchId,compId]);
+      if(loaninfo.length===0){
+        await conn.rollback();
+        return res.status(400).json({success:false,messagekey:`error.loan_not_found`});
+      }         
+     
+      const LoanBalance= Number(loaninfo[0].Balance)||0;
+
+      const [loanSchedules]= await conn.execute(`
+        SELECT loan_id,due_date,expected_amount,paid_amount,status,status_history FROM
+         payment_schedule WHERE loan_id=? AND status IN('pending','partial_paid','overdue') 
+         ORDER BY CASE WHEN due_date=CURRENT_DATE() THEN 1 WHEN due_date < CURRENT_DATE THEN 
+         2 ELSE 3 END,due_date ASC FOR UPDATE`,[LoanId]);
+
+
+         const installments=loanSchedules.map((sch)=>{
+          const expected=Number(sch.expected_amount)||0;
+          const paid= Number(sch.paid_amount)||0;
+          const unpaidRemainingDueamount=Math.max(0,expected-paid)   
+          return {
+            ...sch,
+            unpaidRemainingDueamount}
+
+         })
+
+     
+         const Incompleteinstallment= installments.filter((sch)=>sch.unpaidRemainingDueamount>0);
+         const today= new Date().toISOString().slice(0,10);
+         const getDateOnly= (date)=>{
+          return new Date(date).toISOString().slice(0,10);
+         }
+         const CurrentInstallment=Incompleteinstallment.filter((sch)=>getDateOnly(sch.due_date)===today);
+         const OldInstallment=Incompleteinstallment.filter((sch)=>getDateOnly(sch.due_date)<today);
+         const NextPendingInstallment= Incompleteinstallment.filter((sch)=>getDateOnly(sch.due_date)>today);
+
+         OldInstallment?.sort((a,b)=>new Date(a.dueDate)  - new Date(b.due_date));
+         NextPendingInstallment?.sort((a,b)=>new Date(a.due_date) - new Date(b.due_date))
+       
+         let RemainingPaymentAmount= paymentamountNum;
+         let newLoanBalance=LoanBalance;
+         const CurrentPaidInstallment= [];
+         const OldPaidInstallmment= [];
+         const advanceInstallment=[];
+
+         if(CurrentInstallment.length>0 && RemainingPaymentAmount >0 &&
+           CurrentInstallment.paid_amount===0){
+
+          const installment=CurrentInstallment[0];
+          const amountDue= CurrentInstallment[0].unpaidRemainingDueamount;
+          const amountTopay=Math.min(RemainingPaymentAmount,amountDue);
+          const newPaidamount=Number(installment.paid_amount||0)+amountTopay;
+
+          const status= newPaidamount>=Number(installment.expected_amount) ? 'paid':'partial_paid'
+
+          await conn.execute(`UPDATE payment_schedule SET paid_amount =?
+             ,status= ?,status_History= ? WHERE loan_id=? AND due_date=?`,
+             [newPaidamount,status,status,LoanId,installment?.due_date]);
+             newLoanBalance=Math.max(0,newLoanBalance-amountTopay);   
+             RemainingPaymentAmount-=amountTopay; 
+
+                 CurrentPaidInstallment.push({
+                LoanId:installment?.loan_id,
+                PaidAmount:amountTopay,
+                due_date:installment?.due_date,
+                status:status                
+              })   
+         }
+
+         
+         if (OldInstallment.length>0 && RemainingPaymentAmount>0){
+          for (let installment of OldInstallment){
+            if(RemainingPaymentAmount <=0) break;
+            const amountDue= installment.unpaidRemainingDueamount;
+            const amountTopay=Math.min(RemainingPaymentAmount,amountDue)
+            const newPaidamount=Number(installment.paid_amount||0)+amountTopay;
+            const status=newPaidamount>=Number(installment.expected_amount) ? 'paid':'partial_paid';
+            await conn.execute(`UPDATE payment_schedule SET paid_amount=?,status= ?
+              WHERE  loan_id=? AND due_date=?`,[newPaidamount,status,LoanId,installment?.due_date])
             
-            else{
+              RemainingPaymentAmount-=amountTopay;
 
-                 const expected=parseFloat(paymetDueToday[0].expected_amount)||0
-                const paymentAmoutNumber=parseFloat(paymentAmount);
-                      if(paymentAmoutNumber<expected){
-                            await conn.execute(`UPDATE payment_schedule SET paid_amount=?,status='partial_paid' 
-                WHERE loan_id=? AND due_date=CURRENT_DATE()+1
-                `,[paymentAmoutNumber,LoanId])
+              newLoanBalance=Math.max(0,newLoanBalance-amountTopay);
+                  newLoanBalance=Math.max(0,newLoanBalance - amountTopay);
+             OldPaidInstallmment.push({
+              LoanId:installment.loan_id,
+              due_date:installment.due_date,
+              PaidAmount:amountTopay,
+              status:status             
+             })
+          }
 
-                await conn.execute(`UPDATE loan SET Balance = Balance -? WHERE loan_id=? AND client_id=?
-                 AND branch_id=? `,[paymentAmoutNumber,LoanId,clientId,branchId]);
-
-                 await conn.execute (`INSERT INTO repayment(loan_id, company_id, branch_id
-                  , client_id, client_name, client_amount,signed_by) VALUES (?,?,?,?,?,?,?)`,[
-                    LoanId,compId,branchId,clientId,client_name,paymentAmoutNumber,name
-                  ])
-
-                  Message= `cashier ${name} partail payment of ${paymentAmoutNumber} with borrower ${client_name} has been recoded `
-
-            }
-    
-            if(paymentAmoutNumber>expected){
-               const AdvAmount= paymentAmoutNumber-expected;
-
-               await conn.execute(`UPDATE payment_schedule SET paid_amount=?,status='Advance' 
-                WHERE loan_id=? AND due_date=CURRENT_DATE()+1`,[AdvAmount,LoanId])
-
-                await conn.execute(`UPDATE loan SET Balance = Balance-? WHERE loan_id=?
-                   AND client_id=? AND branch_id=?`,[paymentAmoutNumber,LoanId,clientId,branchId]);
-
-                 await conn.execute (`INSERT INTO repayment(loan_id, company_id, branch_id
-                  , client_id, client_name, client_amount,signed_by) VALUES (?,?,?,?,?,?,?)`,[
-                    LoanId,compId,branchId,clientId,client_name,paymentAmoutNumber,name
-                  ])
-
-                  Message=`dear cashier  ${name} ${AdvAmount} of borrower ${client_name} 
-                  has been recorded as advance`  
-
-            }
-            if(paymentAmoutNumber===expected){
-              await conn.execute(`UPDATE payment_schedule SET paid_amount=?,status='paid'
-                 WHERE loan_id AND due_date=CURRENT_DATE()+1`,[paymentAmoutNumber,LoanId]);
-
-                await conn.execute(`UPDATE loan SET Balance = Balance-? WHERE loan_id=?
-                   AND client_id=? AND branch_id=?`,[paymentAmoutNumber,LoanId,clientId,branchId]);
-
-                 await conn.execute (`INSERT INTO repayment(loan_id, company_id, branch_id
-                  , client_id, client_name, client_amount,signed_by) VALUES (?,?,?,?,?,?,?)`,[
-                    LoanId,compId,branchId,clientId,client_name,paymentAmoutNumber,name
-                  ])
-             
-                  Message=`dear cashier ${name} payment of ${paymentAmoutNumber} has been completed`
-            }
-
-            }
-            
          }
          
-         else{
+         if(NextPendingInstallment.length>0 && RemainingPaymentAmount> 0){
+          for (const installment of NextPendingInstallment){
+          if(RemainingPaymentAmount<=0) break;
+           const amountDue=installment.unpaidRemainingDueamount;
+            
+          const amountTopay= Math.min(RemainingPaymentAmount,amountDue);
+          const status= 'advance';
+          const newPaidamount=Number(installment.paid_amount||0)+amountTopay;
 
-         console.log('hari due zitishuye')
+          await conn.execute(`UPDATE payment_schedule SET paid_amount= ?
+             ,status= ?,status_History= ?  WHERE loan_id= ? AND due_date= ?` ,
+             [newPaidamount,status,status,LoanId,installment?.due_date]);
+          
+             RemainingPaymentAmount-=amountTopay;
+             newLoanBalance=Math.max(0,newLoanBalance - amountTopay);
+             advanceInstallment.push({
+              LoanId:installment?.loan_id,
+              due_date:installment?.due_date,
+              PaidAmount:amountTopay,
+              status:status             
+             })
+       
+          }
 
          }
+
+
+         await conn.execute(`UPDATE loan SET Balance= ? WHERE loan_id= ? AND branch_id=? AND company_id=?`,
+          [newLoanBalance,LoanId,branchId,compId])
+
+          await conn.execute(`INSERT INTO repayment(loan_id, company_id, branch_id, client_id,client_name, 
+            client_amount ,payment_field, signed_by) VALUES (?,?,?,?,?,?,?,?)`,
+            [LoanId,compId,branchId,clientId,client_name,paymentamountNum,'office',name])
+
+            const [unpaidinstallment]= await conn.execute(`
+              SELECT COUNT(*) AS total_unpaidInstallment
+               FROM payment_schedule WHERE loan_id=? AND paid_amount < expected_amount`,[LoanId]);
+
+               if(unpaidinstallment[0].total_unpaidInstallment===0){
+                await conn.execute(`UPDATE loan SET status='paid' WHERE loan_id=? AND company_id=? AND branch= ?`,
+                  [LoanId,compId,branchId]);
+               }
+          
 
          
         await conn.commit();
-                
-        console.log(Message);
-
+       
+        return res.status(200).json({
+          succes:true,
+          messagekey:`success.payment_completed`,
+          response:{
+            CurrentPaidInstallment,
+             OldPaidInstallmment,
+             advanceInstallment
+          }})
+      
 
     }
 
     catch(err){
     if(conn) await conn.rollback();
      console.log(`Error in HandlePaycontroller ${err.message}`)
+     return res.staus(500).json({success:false,messagekey:`error.servererror`});
     }finally{
       if(conn) await conn.release();
     }
@@ -713,11 +784,11 @@ const HandleSaveBorrowerInfo= async(req,res)=>{
   try{
 
     switch(period){
-    case 'today':DateCondition=`r.date >=CURRENT_DATE() AND r.date < CURRENT_DATE()+INTERVAL 1 DAY`
+    case 'today':DateCondition=`r.date>=CURRENT_DATE() AND r.date < CURRENT_DATE()+INTERVAL 1 DAY`
      break;
      case 'yesterday':DateCondition=`r.date >=CURRENT_DATE()- INTERVAL 1 DAY AND r.date < CURRENT_DATE()`
      break;
-    case 'last7days':DateCondition=`r.date >=DATE_SUB(CURRENT_DATE(),INTERVAL 6 DAY) AND r.date<CURRENT_DATE()+INTERVAL 1 DAY`
+    case 'last7days':DateCondition=`r.date >=DATE_SUB(CURRENT_DATE(),INTERVAL 6 DAY) AND r.date< CURRENT_DATE()+INTERVAL 1 DAY`
     break;
    case'lastmonth':DateCondition=`r.date >= DATE_FORMAT(CURRENT_DATE() - INTERVAL 1 MONTH, '%Y-%m-01') AND r.date < DATE_FORMAT(CURRENT_DATE(), '%Y-%m-01')`
     break;   
@@ -728,7 +799,7 @@ const HandleSaveBorrowerInfo= async(req,res)=>{
     
     const [result]=await con.execute(`
       SELECT r.client_id, r.client_name, r.client_amount, r.date,
-       r.signed_by,r.status,r.payment_status,r.payment_field,
+       r.signed_by,r.status,r.payment_field,
       l.DailyInstallment,l.Balance FROM repayment r INNER JOIN loan 
       l ON l.loan_id=r.loan_id WHERE r.company_id=? AND r.branch_id=? AND  
        ${DateCondition}`,[compId,branchId])
@@ -767,7 +838,7 @@ const HandleSaveBorrowerInfo= async(req,res)=>{
        
     try{
       let query= `SELECT r.loan_id, r.client_id,
-       r.client_name, r.client_amount,r.date, r.status, r.payment_status,l.Balance
+       r.client_name, r.client_amount,r.date, r.status,l.Balance
         FROM repayment r INNER JOIN loan l ON l.loan_id=r.loan_id WHERE r.company_id=? AND r.branch_id=? 
        AND r.payment_field='field'`
 
@@ -841,15 +912,14 @@ const HandleSaveBorrowerInfo= async(req,res)=>{
 
   const params=[compId,branchId];
   
-  const clientInfoMap={};
 
   try{
-    let query= `SELECT ps.status,ln.loan_id,ln.Balance,cl.client_name,
-    cl.phone,cl.client_address,SUM(CASE WHEN ps.status='overdue' THEN 1 ELSE 0 END) AS unPaidwindowCount,
-    SUM(CASE WHEN ps.status='partial_paid' THEN 1 ELSE 0 END) AS partialPaymentCount
-    FROM payment_schedule ps INNER JOIN loan ln ON ln.loan_id=ps.loan_id INNER JOIN 
-    client cl ON cl.client_id=ln.client_id WHERE ln.company_id= ? AND ln.branch_id=?
-     AND ps.status IN('overdue','partial_paid')`
+    let query= `SELECT ln.loan_id,ln.Balance,cl.client_name,ln.client_id,
+    cl.phone,cl.client_address,SUM(CASE WHEN ps.status='overdue' THEN 1 ELSE 0 END) 
+    AS unPaidwindowCount,SUM(CASE WHEN ps.status='partial_paid' THEN 1 ELSE 0 END) 
+    AS partialPaymentCount,ps.status FROM payment_schedule ps INNER JOIN loan ln ON ln.loan_id=ps.loan_id
+     INNER JOIN client cl ON ln.client_id=cl.client_id WHERE ln.company_id= ? AND ln.branch_id=?
+     AND ps.status IN('overdue','partial_paid')`;
 
      if(search){
       query+=` AND (LOWER(cl.client_name) LIKE LOWER(?) OR CAST(ln.loan_id AS CHAR) LIKE ? )`
@@ -1040,20 +1110,27 @@ const HandleSaveBorrowerInfo= async(req,res)=>{
 
  const GetLoanHistory= async(req,res)=>{
    const {search}=req.query; 
-   let searchValue=`%${search}%`
+   let searchValue=`%${search.trim()}%`
    const error={};
      try{     
 
-        const [isExist]= await con.execute(`SELECT client_name,client_id FROM client WHERE client_name LIKE ? `,[search]);
-        if(isExist.length===0){
-        error.borrowername=`client.client_not_found`
-        }        
+      if(!search){
+       error.borrowername='error.search_query_required'
+      }
 
-       if(Object.keys(error).length>0){
+        if(Object.keys(error).length>0){
         return res.status(400).json({error});
+       }
+
+        const [isExist]= await con.execute(`SELECT client_name,client_id,branch_id 
+          FROM client WHERE LOWER(client_name) LIKE LOWER(?) `,[searchValue]);
+
+           if(isExist.length ===0 ){
+       return res.status(404).json({size:0,messagekey:`error.No_match_result`});
        }
        
 
+    console.log(JSON.stringify(isExist,null,5))
       
 
     
@@ -1070,13 +1147,43 @@ const HandleSaveBorrowerInfo= async(req,res)=>{
  }
 
  const MyRequest= async(req,res)=>{
-  try{
 
+  const error= {};
+  const {phoneNum}=req.body;
+
+   try{
+
+  if(!phoneNum?.trim()) {
+    error.phoneNum='error.phone_num_required'
   }
 
+  if(phoneNum?.trim().length < 10 ||phoneNum?.trim().length > 10){
+    error.phoneNum='error.phone_numlength'
+  }
+   
+  if(Object.keys(error).length > 0){
+    return res.status(400).json({error:error});
+  }
+
+    const [result] =await con.execute(
+      `SELECT dm.client_name ,dm.contact, dm.amount, dm.businesstype,dm.businessName, 
+      dm.businesslocation, dm.client_location, dm.status, dm.guarantor, 
+      dm.guarantor_contact, dm.guarantor_address,dm.created_at,b.branch_name
+       FROM demand dm INNER JOIN branch b ON dm.branch_id=b.branch_id WHERE contact=? 
+        GROUP BY dm.branch_id ORDER BY dm.created_at DESC `,[phoneNum.trim()]);
+
+       if(result.length===0){
+        return res.status(404).json({size:0,messagekey:`error.no_requests_found`})
+       }
+
+        return res.status(200).json(result);
+
+  }
+  
 
   catch(err){
-
+   console.log(`Error in Myrequest Controller ${err.message}`);
+   return res.status(500).json({size:1,messagekey:`error.servererror`});
 
   }
  }
@@ -1091,7 +1198,7 @@ const HandleSaveBorrowerInfo= async(req,res)=>{
   const offset= Number(page-1)*Number(limit);
   try{
     
-    const [result]=await con.execute(`SELECT client_name, contact,businesstype, businessName,amount, 
+    const [result]=await con.execute(`SELECT client_id,client_name, contact,businesstype, businessName,amount, 
       businesslocation, loan_taken, client_location,status, guarantor, guarantor_contact,
        guarantor_address,created_at FROM demand WHERE company_id=? AND branch_id=? LIMIT ? OFFSET ?`,
        [compId,branchId,Number(limit),offset]);
@@ -1541,15 +1648,14 @@ const HandleAddCashSent= async(req,res)=>{
     await conn.beginTransaction();
    
     await conn.execute(`
-      INSERT INTO operations
-      (company_id, receiver_branch_id, sender_branch_id, amount) VALUES (?,?,?,?)`,
+      INSERT INTO operations(company_id, receiver_branch_id, sender_branch_id, amount)
+       VALUES (?,?,?,?)`,
       [compId,To,branchId,amount]);
 
       await conn.execute(`INSERT INTO cashier_notification
-        ( branch_id ,message, Notification_type) VALUES (?,?,?)`,
-         [To,notificationMessagekey,'branch_operation'])
+        ( branch_id, message, notification_title, notification_type) VALUES (?,?,?,?)`,
+         [To,notificationMessagekey,'notification.receipt','branch_operation']);
        
-
 
     await conn.commit();
     
@@ -1571,17 +1677,24 @@ const HandleAddCashSent= async(req,res)=>{
 const FetchBranchCashSentHistory=async (req,res)=>{
   if(!req.user) return
   const {compId,branchId}=req.user;
-  console.log(branchId);
-
+  const {Limit,page}=req.query;
+  const LimitNum=Number(Limit);
+  const Offset= Number(page-1)*LimitNum;
   try{
    
     const [result]= await con.execute(`SELECT op.amount,op.op_status, op.create_at,
       recv.branch_name AS receiver,sender.branch_name AS sender FROM operations
        op INNER JOIN branch recv ON recv.branch_id=op.receiver_branch_id INNER JOIN branch sender ON
-       sender.branch_id=sender_branch_id WHERE sender.branch_id=? `,[branchId])
+       sender.branch_id=sender_branch_id WHERE sender.branch_id=? LIMIT ? OFFSET ?`,[branchId,LimitNum,Offset])
     
-        if(result.length>0){
-      return res.status(200).json(result);
+       if(result.length>0){
+        const [[countTotalResult]]=await con.execute(`SELECT COUNT(*) AS totalRecord FROM operations WHERE sender_branch_id=?`,[branchId])
+         const totalPages= Math.ceil(countTotalResult.totalRecord/LimitNum);
+
+        return res.status(200).json({
+          response:result,
+          totalPages:totalPages
+        });
     }
 
        return res.status(404).json({size:0,messagekey:`error.cash_sent_history_not found`})
@@ -1593,57 +1706,363 @@ const FetchBranchCashSentHistory=async (req,res)=>{
     console.log(`Error In FecthBranchCashSentHistory ${err.message}`);
     return res.status(500).json({size:1,messagekey:`error.servererror`});
   }
-
 }
 
 
 const FetchBranchCashReceipt= async(req,res)=>{
   if(!req.user) return
   const {compId,branchId}=req.user;
+  const {Limit,page}=req.query;
+  const LimitNum= Number(Limit);
+ 
+  const Offset=Number(page-1)*LimitNum;
+
   try{
 
-    const [result]= await con.execute(`SELECT op.amount,op.op_status, op.recieved_at,op.create_at,b.branch_name AS sender FROM operations
-       op INNER JOIN branch b ON b.branch_id=op.sender_branch_id  WHERE op.receiver_branch_id=?`,[branchId]);
-    
-       if(result.length>0){
-        return res.status(200).json(result);
+    const [result]= 
+    await con.execute(`SELECT op.amount,op.op_status,op.create_at,op.received_at,b.branch_name AS sender FROM 
+      operations op INNER JOIN branch b ON b.branch_id=op.sender_branch_id WHERE op.receiver_branch_id=? LIMIT ? OFFSET ?`,[branchId,LimitNum,Offset]);
+      
+      if(result.length>0){
+        const [[countTotalResult]]= await con.execute('SELECT COUNT(*) AS TotalRecord FROM operations WHERE receiver_branch_id=?',[branchId]);
+        const totalPages= Math.ceil(countTotalResult.TotalRecord/LimitNum);
+        return res.status(200).json({
+           totalPages:totalPages,
+           response:result
+        }
+          
+        );
        }
+
+       
 
        return res.status(404).json({size:0,messagekey:`error.cash_reciept_history_not found`})
  
-
   }
 
   catch(err){
-   console.log(`Error in FetchBranchCashReceit ${err.message}`)
+   console.log(`Error in FetchBranchCashReceipt ${err.message}`,)
    return res.status(500).json({size:1,messagekey:`error.servererror`});
   }
 }
 
 
-const FetchBranchNotification= async(io,socket)=>{
-    try{
-  const {branchId,compId}=socket.user;
+const FetchBranchNotification = async (io, socket) => {
 
-  socket.on('branch-notification',async()=>{
-    const [notification]= await con.execute(`SELECT  status, created_at,message, Notification_type 
-      FROM  cashier_notification WHERE branch_id=?`,[branchId])
+  const { branchId, compId } = socket.user;
 
-      if(notification.length>1){
-       socket.emit('branch-notification-result',notification);
-       
+  socket.on('branch-notification', async () => {
+
+    try {
+
+      const [notification] = await con.execute(
+        `SELECT status, created_at, message, Notification_type,notification_title
+         FROM cashier_notification
+         WHERE branch_id = ?`,
+        [branchId]
+      );
+
+      if (notification.length===0) {
+     socket.emit('notification-not-found', {size: 0,messagekey: 'error.notification-not-found'});
+
+      } 
+      else{
+        socket.emit('branch-notification-result', notification);
+      
       }
 
-      socket.emit('notification-not-found',{size:0,messagekey:`error.notifictation-not-found`});
 
+
+    } catch (err) {
+
+      console.error(`Error in FetchBranchNotificationController ${err.message}`,);
+      socket.emit('fetch-notification-err', {size: 1,messagekey: 'error.servererror'});
+
+    }
+
+  });
+
+};
+
+
+const FetchStockNotification= async (io,socket)=>{
+
+  let {compId,branchId}=socket.user;
+  
+  socket.on('branch-stock-notification',async()=>{
+    try{
+    const [notification]= await con.execute(`SELECT cltn.collateralname, cltn.loan_id,cltn.collateral_status,
+       cltn.status,cl.client_name FROM collateral_stocknotification cltn INNER JOIN
+        client cl ON cl.client_id=cltn.client_Id 
+         WHERE cltn.company_id=? AND cltn.branch_id =? AND cltn.status IN('unread') GROUP BY loan_id`,[compId,branchId])
+
+
+         if(notification.length===0){
+          socket.emit('stock-notification-not-found',{size:0,messagekey:`error.stock-notification-not-found`})
+         }
+      else{
+          socket.emit('stock-notification-result',notification);
+    
+     }
+
+
+    }
+
+    catch(err){
+      console.log(`Error in FecthStockNotification Controller ${err.message}`);
+      socket.emit('fetch-stock-notification-error',{size:1,messagekey:`error.servererror`});
+    }
   })
+
+
+}
+
+
+
+
+const FetchClientRecords= async(req,res)=>{
+ if(!req.user) return
+  const {clientId}=req.query;
+   const groupLoanResultInfo= {};
+  try{
+    let query= `SELECT cl.client_name,COALESCE
+    ( SUM(CASE WHEN ln.status='active' THEN ln.amount_given ELSE 0 END),0 )
+      AS ActiveLoanPrinciple, COUNT(ln.loan_id) AS Loancount,
+       COALESCE (SUM(CASE WHEN ln.status='active' THEN ln.Balance ELSE 0 END),0) 
+       AS totalRemainingActiveBalance, COALESCE(SUM(CASE WHEN ln.status='active'
+        THEN ln.DailyInstallment ELSE 0 END),0) AS totalDailyInstallment
+     FROM loan ln INNER JOIN client cl ON cl.client_id=ln.client_id WHERE ln.client_id=?
+      GROUP BY ln.client_id`
+
+     const [statsResult]= await con.execute(query,[clientId]);
+
+     const LoanInfoHistoryQuery=`SELECT ln.loan_id,ln.amount_given,ln.Balance,ln.totalpay,
+     ln.guarantor_name,ln.guarantor_contacts,ps.due_date,ps.expected_amount,ps.paid_amount,
+     ps.status AS scheduleStatus,ps.status_History FROM payment_schedule ps INNER JOIN 
+     loan ln ON ln.loan_id=ps.loan_id WHERE ln.client_id=?`;
+     const [LoanResult]=await con.execute(LoanInfoHistoryQuery,[clientId]); 
+     LoanResult.forEach((result)=>{
+      const Key=`${result.loan_id}`
+      if(!groupLoanResultInfo[Key]){
+       groupLoanResultInfo[Key]={
+        LoanId:result.loan_id,
+        LoanAmount:result.amount_given,
+        balance:result.Balance,
+        totalPay:result.totalpay,
+        guarantor:result.guarantor_name,
+        guarantor_contacts:result.guarantor_contacts,
+        schedules:[]
+       }
+     
+        }
+     const LoanInfo = groupLoanResultInfo[Key];    
+      if(result.due_date&&result.scheduleStatus?.toLowerCase()!=='pending'){
+            LoanInfo.schedules.push({
+              due_date:result.due_date,
+              expected_amount:result.expected_amount,
+              paid_amount:result.paid_amount,
+              status:result.scheduleStatus,
+              statusHistory:result.status_History
+            })
+       }
+     })
+     const LoanHistory=Object.values(groupLoanResultInfo);
+          return res.status(200).json({
+      stats:statsResult,
+      Loaninfo:LoanHistory
+     })
+
+  }
+
+  catch(err){
+    console.log(`Error in FetchClientRecordController ${err.message}`);
+    return res.status(500).json({size:1,messagekey:`error.servererror`})
+  }
+}
+
+
+const TrackOverDueInstallmentANDReminderBorrower =async()=>{
+  try{
+
+    //   const [Installments]= await con.execute(`SELECT loan_id,due_date,expected_amount 
+    // FROM payment_schedule WHERE due_date < CURRENT_DATE() 
+    // AND status IN ('pending')`);
+
+    // const [maker_status]=await con.execute(`
+    //   UPDATE payment_schedule SET status='overdue',status_History='overdue' 
+    //   WHERE due_date < CURRENT_DATE() AND status='pending'`);
+    
+    //   if(maker_status.affectedRows>0){
+    //     // console.log('Status maked To overdue')
+    //   }
+
+    console.log('status marked overdue')
+
+
+    
+  }
+
+  catch(err){
+    console.log(`Error in TrackOverDue Installlment ${err.message}`);
+  }
+}
+
+
+
+const TrackDefaulters= async(req,res)=>{
+
+  if(!req.user) return null
+
+  const {compId,branchId}=req.user;  
+  try{
+
+
+    const [result] =await con.execute(`
+      SELECT ln.client_id,ln.client_name,ln.Balance,ln.client_contact,ln.security_name,ln.guarantor_name,
+      ln.guarantor_contacts,ln.loan_closingDate,SUM(CASE WHEN ps.status='overdue' THEN 1 ELSE 0 END) AS overdueCounts,
+       SUM(CASE WHEN ps.status='partial_paid' THEN 1 ELSE 0 END) AS partial_paymentCounts,
+       SUM(CASE WHEN ps.due_date<=CURRENT_DATE() THEN 1 ELSE 0 END) AS totalDueInstallment FROM payment_schedule ps INNER JOIN loan ln ON 
+       ps.loan_id=ln.loan_id WHERE  ln.branch_id=? AND ln.company_id=?
+        GROUP BY ln.loan_id ORDER BY ln.id DESC `,[branchId,compId]);
+      
+        if(result.length ===0 ){
+        return res.status(404).json({size:0,messagekey:`error.no_current_defaulters_found`})
+             
+        }
+
+           const response= result.map((rs)=>{
+          
+          const overdueProgress= rs.totalDueInstallment >0 ?
+           Math.min(100,Math.round(Number(rs.overdueCounts)/Number(rs.totalDueInstallment)*100)):0;
+          return { ...rs,overdueProgress};
+        }).filter((rs)=>rs.overdueProgress>0);
+
+        return res.status(200).json(response);
+
+
 
   }
   catch(err){
-    console.log(`Error in FetchBranchNotificationController ${err.message}`)
-    socket.emit('fetch-notification-error',{size:1,
-      messagekey:`error.fetch_branch_notification`
-    })
+    console.log(`Error in TrackDefaulters ${err.message} `);
+    return res.status(500).json({size:1,messagekey:`error.servererror`})
+  }
+}
+
+
+const FetchCurrentstatsInfo= async(req,res)=>{
+
+  try{
+
+
+    console.log('stats');
+
+  }
+
+  catch(err){
+    console.log(`Error in FetchCurrentstatsInfo Controller ${err.message}`)
+  }
+
+}
+
+const FetchMessageInfo =async (req,res)=>{
+   
+  try{
+
+    console.log('message info');
+
+  }
+  catch(err){
+    console.log(`Error in FetchMessageInfo ${err.message}`);
+  }
+
+}
+
+
+const FetchLoanInfo= async (req,res)=>{
+  try{
+
+    console.log('Loan info');
+
+  }
+
+  catch(err){
+    console.log(`Error in FetchLoanInfo controller ${err.message}`);
+  }
+}
+
+
+const FetchRepaymentPerformance= async(req,res)=>{
+
+  try{
+
+    console.log(`repayment performance`);
+
+  }
+
+  catch(err){
+    console.log(`Error in FetchrepaymentPerformance controller ${err.message}`);
+  }
+
+}
+
+
+const HandleApproveDemandRequest= async (req,res)=>{
+  if(!req.user) return null;
+
+  const {compId,branchId}= req.user;
+  const {clientId}= req.query;
+  let conn;
+   try{
+
+    conn = await con.getConnection();
+    await conn.beginTransaction();
+    
+     await conn.execute(`UPDATE demand SET status='confirmed' WHERE
+       client_id= ? AND branch_id= ? AND company_id=?`,[clientId,branchId,compId]);
+
+    await conn.commit();
+       return res.status(200).json({succes:true,messagekey:`success.demand_confirmed`});
+
+  }
+
+   catch(err){
+    if(conn) await conn.rollback();
+     console.log(`Error in Handle Approve Demand controller ${err.message}`);
+     return res.status(500).json({succes:false,messagekey:`error.servererror`})
+   }finally{
+     if(conn) await conn.release();
+   }
+}
+
+
+
+const HandleRejectDemandRequest =async (req,res)=>{
+  if(!req.user) return null;
+  const {clientId}= req.query;
+  const {compId,branchId}=req.user;
+
+  let conn;
+  try{
+
+    conn= await con.getConnection();
+    await conn.beginTransaction()
+
+    await conn.execute(`UPDATE demand SET status='rejected' 
+      WHERE client_id= ? AND branch_id= ? AND company_id=?`,[clientId,branchId,compId]);
+
+    await conn.commit();
+    
+    return res.status(200).json({succes:true,messagekey:`success.demand_rejected`})
+
+  }
+
+  catch(err){
+    if(conn) await conn.rollback();
+    console.log(`Error in handleRejectDemandcontroller ${err.message}`);
+    return res.status(500).json({succes:false,messagekey:`error.servererror`});
+    
+  } finally {
+    if(conn) await conn.release();
   }
 }
 
@@ -1654,7 +2073,9 @@ module.exports= {
     HandleReturnCurrentCashierProfile,CashierProfileUpdate,HandleRequestNewLoan,GetLoanHistory,
     MyRequest,FetchCurrentDemand,FetChOverLoanedHistory,HandleCrossSearchBorrowerRecord,
     HandleUploadCollateral,FetchCurrentstockinfo,HandleReleaseCollateral,HandleAddCashSent,
-    FetchBranchCashReceipt,FetchBranchCashSentHistory,FetchBranchNotification
+    FetchBranchCashReceipt,FetchBranchCashSentHistory,FetchBranchNotification,FetchStockNotification,
+    FetchClientRecords,TrackOverDueInstallmentANDReminderBorrower,TrackDefaulters,FetchCurrentstatsInfo,FetchMessageInfo
+    ,FetchLoanInfo,FetchRepaymentPerformance,HandleApproveDemandRequest,HandleRejectDemandRequest
 
 }
 

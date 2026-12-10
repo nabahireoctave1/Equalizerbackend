@@ -39,6 +39,14 @@ const { OverviewDash,Transaction, cashier, CompanyAdmin_info,saveSpadminsetting,
      HandleAddCashSent,
      FetchBranchCashSentHistory,
      FetchBranchCashReceipt,
+     FetchClientRecords,TrackDefaulters,
+     FetchCurrentstatsInfo,
+     FetchMessageInfo,
+     FetchLoanInfo,
+     FetchRepaymentPerformance,
+     HandleApproveDemandRequest,
+     HandleRejectDemandRequest,
+     MyRequest
     } 
      =require('../cashier_Controllers/cashier.controllers')
 
@@ -112,11 +120,19 @@ router.post('/Release-collateral/:LoanId/:collateral_name/:clientId',VerifyToken
  router.post('/add-cash-sent',VerifyToken,VerifyRole('cashier'),ValidateSent,HandleAddCashSent);
  router.get('/get-current-branch-cash-sent',VerifyToken,VerifyRole('cashier'),FetchBranchCashSentHistory);
  router.get('/get-current-branch-cash-receipt',VerifyToken,VerifyRole('cashier'),FetchBranchCashReceipt)
+ router.get('/client-records',VerifyToken,VerifyRole('cashier'),FetchClientRecords)
+ router.get('/current-defaulters',VerifyToken,VerifyRole('cashier'),TrackDefaulters);
+
+ router.get('/branch-stats-info',VerifyToken,VerifyRole('cashier'),FetchCurrentstatsInfo);
+ router.get('/message-info',VerifyToken,VerifyRole('cashier'),FetchMessageInfo);
+ router.get('/Loan-info',VerifyToken,VerifyRole('cashier'),FetchLoanInfo);
+ router.get('/branch-repayment-perfomance',VerifyToken,VerifyRole('cashier'),FetchRepaymentPerformance);
+ router.put('/approve-demand-req',VerifyToken,VerifyRole('cashier'),HandleApproveDemandRequest)
+ router.put('/reject-demand-req',VerifyToken,VerifyRole('cashier'),HandleRejectDemandRequest)
  
 router.post('/newLoan-request',ValidateNewLoanRequest,HandleRequestNewLoan);
 router.post('/Loan-History',GetLoanHistory);
-
-
+router.post('/get-myrequests',MyRequest);
 
 
 module.exports=router

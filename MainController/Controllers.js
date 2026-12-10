@@ -272,8 +272,8 @@ const sendManualyNotification= async(io,socket)=>{
      
        for  (let comp of company){
         let companyId=comp.company_id
-                 const [savenotif]= await con.execute(`INSERT INTO notification(company_id, notification) 
-            VALUES (?,?)`,[companyId,notif])
+                 const [savenotif]= await con.execute(`INSERT INTO notification
+                    (company_id, notification)  VALUES (?,?)`,[companyId,notif])
 
         await emitMessageTouserinGroup(
             io,
@@ -654,7 +654,8 @@ const updateofficecharge=async(req,res)=>{
       conn= await con.getConnection()
      await conn.beginTransaction();
 
-       await conn.execute('UPDATE setting SET isofficechargeenabled=? WHERE company_id=?',[isenabled,compId]);
+       await conn.execute('UPDATE setting SET isofficechargeenabled=? WHERE company_id=?',
+        [isenabled,compId]);
 
        await conn.commit();
      }

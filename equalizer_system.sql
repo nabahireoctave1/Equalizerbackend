@@ -3,7 +3,7 @@
 -- https://www.phpmyadmin.net/
 --
 -- Host: 127.0.0.1
--- Generation Time: Oct 27, 2026 at 08:07 AM
+-- Generation Time: Nov 24, 2026 at 07:02 AM
 -- Server version: 10.4.32-MariaDB
 -- PHP Version: 8.2.12
 
@@ -145,12 +145,20 @@ INSERT INTO `cashier` (`id`, `cashier_id`, `company_id`, `branch_id`, `cashier_n
 
 CREATE TABLE `cashier_notification` (
   `id` bigint(20) UNSIGNED NOT NULL,
-  `notifcation_id` bigint(20) NOT NULL,
   `branch_id` bigint(20) NOT NULL,
+  `message` varchar(255) NOT NULL,
+  `notification_title` varchar(255) NOT NULL,
+  `notification_type` varchar(255) NOT NULL,
   `status` enum('read','unread') DEFAULT 'unread',
-  `created_at` date NOT NULL DEFAULT curdate(),
-  `message` varchar(255) DEFAULT NULL
+  `created_at` date NOT NULL DEFAULT curdate()
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+--
+-- Dumping data for table `cashier_notification`
+--
+
+INSERT INTO `cashier_notification` (`id`, `branch_id`, `message`, `notification_title`, `notification_type`, `status`, `created_at`) VALUES
+(0, 890765, 'notication.you_have_receive_amount', 'notification.receipt', 'branch_operation', 'unread', '2026-11-22');
 
 -- --------------------------------------------------------
 
@@ -484,7 +492,8 @@ CREATE TABLE `loan` (
 INSERT INTO `loan` (`id`, `loan_id`, `company_id`, `branch_id`, `client_id`, `client_name`, `national_id`, `client_address`, `client_contact`, `bussiness_location`, `bussiness_Type`, `client_bussinessName`, `guarantor_name`, `guarantor_address`, `guarantor_contacts`, `amount_given`, `Balance`, `DailyInstallment`, `amountAfterOfficeCharge`, `chargeAmount`, `totalpay`, `status`, `fees`, `loan_closingDate`, `pay_frequency`, `security_name`, `sec_pic`, `approved`) VALUES
 (1, 'LN1246', 108012, 6574658, 481944, 'Tumusime Eddy', '4490001888773245', 'Hoima', '0787345620', 'Ryatonde', 'sole properiator ship', 'restuarant', 'kayesu Joy', 'Kampala', '0798724546', 800000.00, 800000.00, 45000.00, 800000.00, 0.00, 800000.00, 'active', 0, '2026-11-08', 'daily', 'Computer', 'collateral-LN1246-1792742949489.jpg', 'jonathan david'),
 (2, 'LN4429', 108012, 6574658, 7873765, 'Kampire Joy', '1234567891012345', 'Bugesera', '0783734567', 'kampala', 'Sole properiotor ship', 'coffeeshop', 'jane Hanet', 'Hoima', '0798724546', 120000.00, 94000.00, 30000.00, 114000.00, 6000.00, 120000.00, 'active', 0, '2026-10-24', 'daily', 'Land Details', 'collateral-LN4429-1792742900487.jpg', 'nabahire octave'),
-(3, 'LN3202', 108012, 890765, 997121, 'kampire joy', '1234567891012345', 'Rwanda', '0783734567', 'Bugesera', 'Limited liabilities', 'IT company', 'jonathan david', 'Kampala', '0798724546', 400000.00, 400000.00, 60000.00, 400000.00, 0.00, 400000.00, 'active', 0, '2026-10-30', 'daily', 'Television', NULL, 'ishimwe precious');
+(3, 'LN3202', 108012, 890765, 997121, 'kampire joy', '1234567891012345', 'Rwanda', '0783734567', 'Bugesera', 'Limited liabilities', 'IT company', 'jonathan david', 'Kampala', '0798724546', 400000.00, 400000.00, 60000.00, 400000.00, 0.00, 400000.00, 'active', 0, '2026-10-30', 'daily', 'Television', NULL, 'ishimwe precious'),
+(4, 'LN3506', 108012, 6574658, 761556, 'umutesi jane', '1234567891102346', 'kigali', '0798763554', 'Rubavu', 'Limited liabilities', 'Fishing', 'kobusinge sarah', 'kigali', '0787345640', 1000000.00, 1000000.00, 50000.00, 1000000.00, 0.00, 1000000.00, 'active', 0, '2026-12-13', 'daily', 'House', NULL, 'jonathan david');
 
 -- --------------------------------------------------------
 
@@ -567,6 +576,30 @@ INSERT INTO `office_charge` (`id`, `company_id`, `branch_id`, `interest_percenta
 -- --------------------------------------------------------
 
 --
+-- Table structure for table `operations`
+--
+
+CREATE TABLE `operations` (
+  `id` bigint(20) NOT NULL,
+  `company_id` bigint(20) NOT NULL,
+  `receiver_branch_id` bigint(70) NOT NULL,
+  `sender_branch_id` bigint(70) NOT NULL,
+  `amount` decimal(30,2) NOT NULL,
+  `op_status` enum('pending','received') DEFAULT 'pending',
+  `received_at` datetime(6) DEFAULT NULL,
+  `create_at` date NOT NULL DEFAULT curdate()
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+--
+-- Dumping data for table `operations`
+--
+
+INSERT INTO `operations` (`id`, `company_id`, `receiver_branch_id`, `sender_branch_id`, `amount`, `op_status`, `received_at`, `create_at`) VALUES
+(5, 108012, 890765, 6574658, 80000.00, 'pending', NULL, '2026-11-22');
+
+-- --------------------------------------------------------
+
+--
 -- Table structure for table `payment_schedule`
 --
 
@@ -603,16 +636,36 @@ INSERT INTO `payment_schedule` (`id`, `loan_id`, `due_date`, `expected_amount`, 
 (16, 'LN1246', '2026-11-06', 45000.00, 0.00, 'pending', 'pending'),
 (17, 'LN1246', '2026-11-07', 45000.00, 0.00, 'pending', 'pending'),
 (18, 'LN1246', '2026-11-08', 35000.00, 0.00, 'pending', 'pending'),
-(19, 'LN4429', '2026-10-22', 45000.00, 0.00, 'pending', 'pending'),
-(20, 'LN4429', '2026-10-23', 45000.00, 0.00, 'pending', 'pending'),
-(21, 'LN4429', '2026-10-24', 30000.00, 26000.00, 'partial_paid', 'pending'),
+(19, 'LN4429', '2026-10-22', 45000.00, 4000.00, 'paid', 'pending'),
+(20, 'LN4429', '2026-10-23', 45000.00, 4000.00, 'paid', 'pending'),
+(21, 'LN4429', '2026-10-24', 30000.00, 4000.00, 'paid', 'pending'),
 (22, 'LN3202', '2026-10-24', 60000.00, 0.00, 'pending', 'pending'),
 (23, 'LN3202', '2026-10-25', 60000.00, 0.00, 'pending', 'pending'),
 (24, 'LN3202', '2026-10-26', 60000.00, 0.00, 'pending', 'pending'),
 (25, 'LN3202', '2026-10-27', 60000.00, 0.00, 'pending', 'pending'),
 (26, 'LN3202', '2026-10-28', 60000.00, 0.00, 'pending', 'pending'),
 (27, 'LN3202', '2026-10-29', 60000.00, 0.00, 'pending', 'pending'),
-(28, 'LN3202', '2026-10-30', 40000.00, 0.00, 'pending', 'pending');
+(28, 'LN3202', '2026-10-30', 40000.00, 0.00, 'pending', 'pending'),
+(29, 'LN3506', '2026-11-24', 50000.00, 0.00, 'pending', 'pending'),
+(30, 'LN3506', '2026-11-25', 50000.00, 0.00, 'pending', 'pending'),
+(31, 'LN3506', '2026-11-26', 50000.00, 0.00, 'pending', 'pending'),
+(32, 'LN3506', '2026-11-27', 50000.00, 0.00, 'pending', 'pending'),
+(33, 'LN3506', '2026-11-28', 50000.00, 0.00, 'pending', 'pending'),
+(34, 'LN3506', '2026-11-29', 50000.00, 0.00, 'pending', 'pending'),
+(35, 'LN3506', '2026-11-30', 50000.00, 0.00, 'pending', 'pending'),
+(36, 'LN3506', '2026-12-01', 50000.00, 0.00, 'pending', 'pending'),
+(37, 'LN3506', '2026-12-02', 50000.00, 0.00, 'pending', 'pending'),
+(38, 'LN3506', '2026-12-03', 50000.00, 0.00, 'pending', 'pending'),
+(39, 'LN3506', '2026-12-04', 50000.00, 0.00, 'pending', 'pending'),
+(40, 'LN3506', '2026-12-05', 50000.00, 0.00, 'pending', 'pending'),
+(41, 'LN3506', '2026-12-06', 50000.00, 0.00, 'pending', 'pending'),
+(42, 'LN3506', '2026-12-07', 50000.00, 0.00, 'pending', 'pending'),
+(43, 'LN3506', '2026-12-08', 50000.00, 0.00, 'pending', 'pending'),
+(44, 'LN3506', '2026-12-09', 50000.00, 0.00, 'pending', 'pending'),
+(45, 'LN3506', '2026-12-10', 50000.00, 0.00, 'pending', 'pending'),
+(46, 'LN3506', '2026-12-11', 50000.00, 0.00, 'pending', 'pending'),
+(47, 'LN3506', '2026-12-12', 50000.00, 0.00, 'pending', 'pending'),
+(48, 'LN3506', '2026-12-13', 50000.00, 0.00, 'pending', 'pending');
 
 -- --------------------------------------------------------
 
@@ -641,21 +694,6 @@ CREATE TABLE `repayment` (
 
 INSERT INTO `repayment` (`id`, `loan_id`, `company_id`, `branch_id`, `client_id`, `client_name`, `client_amount`, `date`, `status`, `payment_status`, `payment_field`, `signed_by`) VALUES
 (1, 'LN4429', 108012, 6574658, 7873765, 'Kampire Joy', 26000.00, '2026-10-23 09:36:50', 'done', NULL, NULL, 'Jonathan David');
-
--- --------------------------------------------------------
-
---
--- Table structure for table `sent_payable`
---
-
-CREATE TABLE `sent_payable` (
-  `id` bigint(20) NOT NULL,
-  `company_id` bigint(20) NOT NULL,
-  `branch_id` bigint(20) NOT NULL,
-  `recieved_branch_name` varchar(255) NOT NULL,
-  `amount` decimal(30,2) NOT NULL,
-  `create_at` date NOT NULL DEFAULT curdate()
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------
 
@@ -904,12 +942,6 @@ ALTER TABLE `cashier`
   ADD KEY `idx_cashier_id` (`cashier_id`);
 
 --
--- Indexes for table `cashier_notification`
---
-ALTER TABLE `cashier_notification`
-  ADD PRIMARY KEY (`notifcation_id`);
-
---
 -- Indexes for table `client`
 --
 ALTER TABLE `client`
@@ -1041,6 +1073,15 @@ ALTER TABLE `office_charge`
   ADD KEY `branch_id` (`branch_id`);
 
 --
+-- Indexes for table `operations`
+--
+ALTER TABLE `operations`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `idx_created_at` (`create_at`),
+  ADD KEY `fk_company_id` (`company_id`),
+  ADD KEY `fk_branch_id` (`receiver_branch_id`);
+
+--
 -- Indexes for table `payment_schedule`
 --
 ALTER TABLE `payment_schedule`
@@ -1057,15 +1098,6 @@ ALTER TABLE `repayment`
   ADD KEY `client_id` (`client_id`),
   ADD KEY `idx_repay_id` (`id`),
   ADD KEY `loan_id` (`loan_id`);
-
---
--- Indexes for table `sent_payable`
---
-ALTER TABLE `sent_payable`
-  ADD PRIMARY KEY (`id`),
-  ADD KEY `idx_created_at` (`create_at`),
-  ADD KEY `fk_company_id` (`company_id`),
-  ADD KEY `fk_branch_id` (`branch_id`);
 
 --
 -- Indexes for table `setting`
@@ -1163,12 +1195,6 @@ ALTER TABLE `cashier`
   MODIFY `id` bigint(20) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=3;
 
 --
--- AUTO_INCREMENT for table `cashier_notification`
---
-ALTER TABLE `cashier_notification`
-  MODIFY `notifcation_id` bigint(20) NOT NULL AUTO_INCREMENT;
-
---
 -- AUTO_INCREMENT for table `client`
 --
 ALTER TABLE `client`
@@ -1232,7 +1258,7 @@ ALTER TABLE `linktoken`
 -- AUTO_INCREMENT for table `loan`
 --
 ALTER TABLE `loan`
-  MODIFY `id` bigint(20) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=4;
+  MODIFY `id` bigint(20) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=5;
 
 --
 -- AUTO_INCREMENT for table `location`
@@ -1259,22 +1285,22 @@ ALTER TABLE `office_charge`
   MODIFY `id` bigint(20) UNSIGNED NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=14;
 
 --
+-- AUTO_INCREMENT for table `operations`
+--
+ALTER TABLE `operations`
+  MODIFY `id` bigint(20) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=6;
+
+--
 -- AUTO_INCREMENT for table `payment_schedule`
 --
 ALTER TABLE `payment_schedule`
-  MODIFY `id` bigint(20) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=29;
+  MODIFY `id` bigint(20) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=49;
 
 --
 -- AUTO_INCREMENT for table `repayment`
 --
 ALTER TABLE `repayment`
   MODIFY `id` bigint(20) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=2;
-
---
--- AUTO_INCREMENT for table `sent_payable`
---
-ALTER TABLE `sent_payable`
-  MODIFY `id` bigint(20) NOT NULL AUTO_INCREMENT;
 
 --
 -- AUTO_INCREMENT for table `setting`
@@ -1449,6 +1475,13 @@ ALTER TABLE `office_charge`
   ADD CONSTRAINT `office_charge_ibfk_2` FOREIGN KEY (`branch_id`) REFERENCES `branch` (`branch_id`);
 
 --
+-- Constraints for table `operations`
+--
+ALTER TABLE `operations`
+  ADD CONSTRAINT `fk_branch_id` FOREIGN KEY (`receiver_branch_id`) REFERENCES `branch` (`branch_id`) ON UPDATE CASCADE,
+  ADD CONSTRAINT `fk_company_id` FOREIGN KEY (`company_id`) REFERENCES `company` (`company_id`) ON UPDATE CASCADE;
+
+--
 -- Constraints for table `payment_schedule`
 --
 ALTER TABLE `payment_schedule`
@@ -1461,13 +1494,6 @@ ALTER TABLE `repayment`
   ADD CONSTRAINT `repayment_ibfk_1` FOREIGN KEY (`client_id`) REFERENCES `loan` (`client_id`),
   ADD CONSTRAINT `repayment_ibfk_2` FOREIGN KEY (`client_id`) REFERENCES `client` (`client_id`),
   ADD CONSTRAINT `repayment_ibfk_3` FOREIGN KEY (`loan_id`) REFERENCES `loan` (`loan_id`);
-
---
--- Constraints for table `sent_payable`
---
-ALTER TABLE `sent_payable`
-  ADD CONSTRAINT `fk_branch_id` FOREIGN KEY (`branch_id`) REFERENCES `branch` (`branch_id`) ON UPDATE CASCADE,
-  ADD CONSTRAINT `fk_company_id` FOREIGN KEY (`company_id`) REFERENCES `company` (`company_id`) ON UPDATE CASCADE;
 
 --
 -- Constraints for table `setting`

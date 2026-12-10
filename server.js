@@ -9,10 +9,12 @@ const http= require('http')
  const jwt=require('jsonwebtoken')
  const morgan=require('morgan');
 
+ const cron= require('node-cron');
+
 
  const {getWhatsappStatus,StartWhattApp}= require('./otherController/WhattappController');
  let {getonlineuser,sendManualyNotification,HandlesendTo}= require('./MainController/Controllers');
- const {FetchBranchNotification} =require('./cashier_Controllers/cashier.controllers')
+ const {FetchBranchNotification,FetchStockNotification,TrackOverDueInstallmentANDReminderBorrower} =require('./cashier_Controllers/cashier.controllers')
 const path = require('path');
 
 const app = express()
@@ -34,7 +36,6 @@ app.use(express.json())
 app.use('/',Routes)
 
 app.use('/uploads',express.static(path.join(__dirname,'uploads')))
-
 
 const server= http.createServer(app)
 
@@ -74,6 +75,7 @@ HandlesendTo(socket);
 
 sendManualyNotification(io,socket);
 FetchBranchNotification(io,socket);
+FetchStockNotification(io,socket);
 activeuser.add(userId);
 console.log(activeuser.size,'online')
 getonlineuser(activeuser.size);
@@ -93,7 +95,6 @@ getonlineuser(activeuser.size);
   }
   
 
- 
 
 
   socket.on("disconnect", () => {
@@ -103,6 +104,11 @@ getonlineuser(activeuser.size);
 
   });
 });
+
+
+// cron.schedule('*/1 * * * *',async()=>{
+//   await TrackOverDueInstallmentANDReminderBorrower();
+// })
 
 server.listen(3000, () => {
   console.log("Server running on port 3000");
